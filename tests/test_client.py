@@ -1,11 +1,15 @@
+import email.message
 import hashlib
 import importlib.util
+import io
 import json
 import tempfile
 import unittest
 import uuid
 from pathlib import Path
 from unittest.mock import patch
+from urllib.request import BaseHandler
+from urllib.response import addinfourl
 
 spec = importlib.util.spec_from_file_location(
     "muninn", Path(__file__).parents[1] / "scripts/muninn.py"
@@ -193,6 +197,45 @@ class ClientTests(unittest.TestCase):
             )
             self.assertEqual(bundle["origin"], "https://muninn.example.test")
             self.assertEqual(run.call_args.kwargs["creationflags"], 0x08000000)
+
+
+class CapturingHTTPSHandler(BaseHandler):
+    """Answers HTTPS requests locally after urllib applies its default headers."""
+
+    handler_order = 100  # Run before the real HTTPSHandler opens a connection.
+
+    def __init__(self, body):
+        self.body = body
+        self.requests = []
+
+    def https_open(self, req):
+        self.requests.append(req)
+        headers = email.message.Message()
+        headers["Content-Type"] = "application/json"
+        response = addinfourl(io.BytesIO(self.body), headers, req.full_url, 200)
+        response.msg = "OK"
+        return response
+
+
+class RequestHeaderTests(unittest.TestCase):
+    def test_request_identifies_with_explicit_user_agent(self):
+        client = mod.Client(
+            {
+                "origin": "https://relay.example.test",
+                "app_token": "test-only",
+                "gateway_token": "test-only",
+            },
+            "host-a",
+            "chat-a",
+        )
+        capture = CapturingHTTPSHandler(b'{"ok": true}')
+        client.opener = mod.build_opener(mod.NoRedirect(), capture)
+        self.assertEqual(client.request("POST", "/api/cleanup", {}), {"ok": True})
+        sent = capture.requests[0]
+        self.assertEqual(sent.get_header("User-agent"), mod.USER_AGENT)
+        agents = [v for k, v in sent.header_items() if k.lower() == "user-agent"]
+        self.assertEqual(agents, [mod.USER_AGENT])
+        self.assertNotIn("Python-urllib", mod.USER_AGENT)
 
 
 if __name__ == "__main__":

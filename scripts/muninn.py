@@ -22,6 +22,9 @@ UUID = re.compile(
 )
 SHA = re.compile(r"[a-f0-9]{64}\Z")
 MAX_SIZE = 8 * 1024 * 1024
+# Cloudflare in front of ChatGPT Sites rejects authenticated requests carrying
+# urllib's default "Python-urllib/3.x" agent (Error 1010), so identify explicitly.
+USER_AGENT = "Muninn-client/1"
 
 
 class ClientError(Exception):
@@ -144,6 +147,7 @@ class Client:
             "X-Muninn-Environment": self.environment,
             "X-Muninn-Thread": self.thread,
             "Accept": "image/jpeg" if binary else "application/json",
+            "User-Agent": USER_AGENT,
         }
         body = None if data is None else json.dumps(data).encode()
         if body is not None:
